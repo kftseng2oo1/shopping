@@ -43,6 +43,7 @@ li{border-bottom:1px solid var(--line);padding:8px 0}
 .done .ck{color:var(--sub);font-weight:400}.done .ck span{text-decoration:line-through}.done .ck i{background:#2c7a3d;border-color:#2c7a3d;color:#fff}.done .ck b{color:inherit}
 .tags{padding:2px 0 4px 48px}.tags button{min-height:44px;padding:4px 14px;color:#fff;font-size:18px;border-radius:22px}
 .empty{padding:30px 0;color:var(--sub);text-align:center}
+#st{margin:14px 0 0;font-size:18px;color:var(--sub)}
 #foot{padding-top:28px;padding-bottom:calc(100px + env(safe-area-inset-bottom))}
 #foot button{flex:1 1 200px}.line{background:#067a38;color:#fff;font-weight:700}
 #ov{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(20,12,6,.6);display:flex;align-items:flex-end;justify-content:center;z-index:5}
@@ -66,22 +67,24 @@ li{border-bottom:1px solid var(--line);padding:8px 0}
 <div class="row" id="often"></div>
 </div></header>
 <main class="w">
+<p id="st" role="status" hidden></p>
 <div class="tabs"><button id="tAll">合在一起看</button><button id="tWho">分人看</button></div>
 <div id="list"></div>
 </main>
 <footer class="w row" id="foot">
+<button class="go" id="fam">全家共用一份</button>
 <button class="line" id="line">用 LINE 傳給大家</button>
 <button id="copy">複製清單</button>
-<button id="paste">貼上別人的清單</button>
+<button id="paste">貼上清單或邀請</button>
 </footer>
 <div id="ov" hidden><div id="box" role="dialog" aria-modal="true"></div></div>
 <div id="toast" role="status" hidden><span></span><button>復原</button></div>
 <script>
 (function(){
 'use strict';
-var KEY='shoplist-v1',COL=['#b3261e','#1d5fa8','#2c7a3d','#7b3fa0','#9a5200','#00697a','#a3246b','#505a66'];
-var S={people:[],items:[],cur:'',view:'all',hist:{},gone:[]},undo=null,timer=0,saveBad=false;
-try{var o=JSON.parse(localStorage.getItem(KEY));if(o&&o.items)for(var k in S)if(o[k]!==undefined)S[k]=o[k];}catch(e){}
+var API='https://shopping.kftseng2oo1.workers.dev',KEY='shoplist-v1',COL=['#b3261e','#1d5fa8','#2c7a3d','#7b3fa0','#9a5200','#00697a','#a3246b','#505a66'];
+var S={people:[],items:[],cur:'',view:'all',hist:{},del:{},room:''},undo=null,timer=0,dirty=true,busy=false,hold=0,soon=0,saveBad=false;
+try{var o=JSON.parse(localStorage.getItem(KEY));if(o&&o.items)for(var k in S)if(o[k]!==undefined)S[k]=o[k];if(o&&o.gone)o.gone.forEach(function(i){S.del[i]=Date.now();});}catch(e){}
 function $(i){return document.getElementById(i);}
 function esc(s){return String(s).replace(/[&<>"']/g,function(c){return'&#'+c.charCodeAt(0)+';';});}
 function uid(){return Date.now().toString(36).slice(-6)+Math.random().toString(36).slice(2,5);}
@@ -140,10 +143,26 @@ function draw(){
   }
   $('list').innerHTML=h;
 }
-function commit(){save();draw();}
-function snap(){undo=JSON.stringify(S);}
+function commit(){save();draw();dirty=true;later();}
+function drop(x){S.del[x.id]=Date.now();}
+var before=null;
+function snap(){before=JSON.stringify(S);}
+/* 只記住這次動到的東西，復原時才不會蓋掉家人同時做的修改 */
+function changes(){
+  var b=JSON.parse(before),r={items:{},people:b.people};before=null;
+  b.items.forEach(function(x){var y=find(x.id);if(!y||JSON.stringify(x)!==JSON.stringify(y))r.items[x.id]=x;});
+  S.items.forEach(function(x){if(!b.items.some(function(y){return y.id===x.id;}))r.items[x.id]=null;});
+  return r;
+}
+function goBack(r){
+  r.people.forEach(function(p){if(S.people.indexOf(p)<0)S.people.push(p);});
+  for(var id in r.items){var x=r.items[id],y=find(id);
+    if(!x){if(y){drop(y);S.items.splice(S.items.indexOf(y),1);}continue;}
+    x.u=Date.now()+1;delete S.del[id];if(y)S.items[S.items.indexOf(y)]=x;else S.items.push(x);}
+  if(!S.cur)S.cur=S.people[0]||'';
+}
 function toast(t,u){
-  clearTimeout(timer);var b=$('toast');b.hidden=false;b.firstChild.textContent=t;b.lastChild.style.display=u?'':'none';
+  if(u&&before)undo=changes();clearTimeout(timer);var b=$('toast');b.hidden=false;b.firstChild.textContent=t;b.lastChild.style.display=u?'':'none';
   timer=setTimeout(function(){b.hidden=true;},u?8000:3500);
 }
 function sheet(h,first){$('box').innerHTML=h;$('ov').hidden=false;var e=first&&$(first);if(e)e.focus();}
@@ -162,7 +181,7 @@ function askName(ren){
     S.cur=n;shut();commit();if(!ren){if($('txt').value.trim())addNow();else $('txt').focus();}
   });
   if(ren)$('delP').addEventListener('click',function(){
-    snap();var p=S.cur;S.items=S.items.filter(function(x){if(x.p===p){S.gone.push(x.id);return false;}return true;});
+    snap();var p=S.cur;S.items=S.items.filter(function(x){if(x.p===p){drop(x);return false;}return true;});
     S.people.splice(S.people.indexOf(p),1);S.cur=S.people[0]||'';shut();commit();toast('已移除「'+p+'」和他的東西',1);
   });
 }
@@ -176,7 +195,7 @@ function edit(x){
   sheet('<h2>修改</h2><label>東西<input id="eN" value="'+esc(x.n)+'"></label><label>數量<input id="eQ" value="'+esc(x.q)+'" placeholder="例如：2瓶"></label><label>誰要的<select id="eP">'+
    S.people.map(function(p){return'<option'+(p===x.p?' selected':'')+'>'+esc(p)+'</option>';}).join('')+'</select></label><div class="row"><button id="eD">刪除</button>'+NO+'<button class="go" id="eS">存好</button></div>');
   $('eS').addEventListener('click',function(){var n=$('eN').value.trim();if(!n){$('eN').focus();return;}snap();x=find(x.id);if(x){x.n=n;x.q=$('eQ').value.trim();x.p=$('eP').value;x.u=Date.now();}shut();commit();toast('改好了',1);});
-  $('eD').addEventListener('click',function(){snap();S.gone.push(x.id);S.items=S.items.filter(function(y){return y.id!==x.id;});shut();commit();toast('刪除了「'+x.n+'」',1);});
+  $('eD').addEventListener('click',function(){snap();drop(x);S.items=S.items.filter(function(y){return y.id!==x.id;});shut();commit();toast('刪除了「'+x.n+'」',1);});
 }
 
 /* ---- 傳送與匯入 ---- */
@@ -206,15 +225,14 @@ function read(t){
 function merge(a){
   var add=0,up=0;
   a.forEach(function(x){
-    if(S.people.indexOf(x.p)<0&&!(x.id&&S.gone.indexOf(x.id)>=0))S.people.push(x.p);
+    if(S.people.indexOf(x.p)<0&&!(x.id&&S.del[x.id]>=x.u))S.people.push(x.p);
     if(x.id){
-      if(S.gone.indexOf(x.id)>=0)return;
+      if(S.del[x.id]>=x.u)return;
       var y=find(x.id);if(y){if(x.u>y.u){y.p=x.p;y.n=x.n;y.q=x.q;y.d=x.d;y.u=x.u;up++;}return;}
       S.items.push(x);add++;
     }else if(!S.items.some(function(y){return!y.d&&y.p===x.p&&y.n===x.n;})){put(x.p,x.n,x.q);add++;}
   });
   if(!S.cur)S.cur=S.people[0]||'';
-  S.gone=S.gone.slice(-500);
   return add||up?'加了 '+add+' 樣'+(up?'，更新 '+up+' 樣':''):'這些都已經在清單裡了';
 }
 function offer(a){
@@ -223,9 +241,9 @@ function offer(a){
   $('okM').addEventListener('click',function(){snap();var t=merge(a);shut();commit();toast(t,1);});
 }
 function fromHash(){
-  if(location.hash.indexOf('#s=')!==0)return;var a=read(location.hash);
+  var rm=roomOf(location.hash);if(!rm&&location.hash.indexOf('#s=')!==0)return;var a=rm?null:read(location.hash);
   try{history.replaceState(null,'',location.href.split('#')[0]);}catch(e){}
-  offer(a);
+  if(rm)askJoin(rm);else offer(a);
 }
 function copy(t){
   function old(){var e=document.createElement('textarea');e.value=t;e.style.cssText='position:fixed;top:0;opacity:0';document.body.appendChild(e);e.focus();e.setSelectionRange(0,t.length);var ok=false;try{ok=document.execCommand('copy');}catch(x){}document.body.removeChild(e);
@@ -234,7 +252,64 @@ function copy(t){
 }
 function hasTodo(){if(S.items.some(function(x){return!x.d;}))return true;toast('清單裡沒有要買的東西');return false;}
 
+/* ---- 全家共用（雲端同步） ---- */
+function later(){clearTimeout(soon);if(S.room)soon=setTimeout(sync,1000);}
+function roomOf(t){var m=/#r=([a-z0-9]{24})/.exec(t);return m?m[1]:'';}
+function call(m,p,b,cb){
+  var x=new XMLHttpRequest();x.open(m,API+p);x.timeout=15000;if(b)x.setRequestHeader('Content-Type','application/json');
+  x.onload=function(){var j=null;try{j=JSON.parse(x.responseText);}catch(e){}cb(x.status===200&&j?null:x.status||-1,j);};
+  x.onerror=x.ontimeout=function(){cb(-1);};x.send(b?JSON.stringify(b):null);
+}
+/* 把雲端的內容併進來；回傳 changed＝手機要更新、ahead＝手機有雲端沒有的東西 */
+function fold(r){
+  var ch=false,ah=false,seen={};
+  r.items.forEach(function(x){seen[x.id]=1;
+    if(S.del[x.id]>=x.u){ah=true;return;}
+    var y=find(x.id);
+    if(!y){delete S.del[x.id];S.items.push(x);ch=true;}else if(x.u>y.u){S.items[S.items.indexOf(y)]=x;ch=true;}else if(x.u<y.u)ah=true;
+    if(S.people.indexOf(x.p)<0){S.people.push(x.p);ch=true;}});
+  S.items=S.items.filter(function(y){if(r.del[y.id]>=y.u){S.del[y.id]=r.del[y.id];ch=true;return false;}if(!seen[y.id])ah=true;return true;});
+  if(ch&&!S.cur)S.cur=S.people[0]||'';
+  return{changed:ch,ahead:ah};
+}
+function status(t){$('st').hidden=!S.room;$('st').textContent=t||'';$('fam').textContent=S.room?'邀請家人・共用設定':'全家共用一份';}
+function sync(){
+  if(!S.room||busy)return;busy=true;var room=S.room,push=dirty;dirty=false;
+  call(push?'POST':'GET','/l/'+room,push?{items:S.items,del:S.del}:null,function(e,r){
+    busy=false;if(room!==S.room)return;
+    if(e){if(push)dirty=true;status(e===404?'找不到共用清單，稍後會再試':e===-1?'現在連不上網路，連上後會自動更新':'雲端忙碌，稍後會再試');return;}
+    var f=fold(r);if(push)hold=Date.now()+60000;
+    if(f.changed){save();draw();}
+    if(f.ahead&&Date.now()>hold)dirty=true;
+    var d=new Date();status('全家共用中，'+d.getHours()+':'+('0'+d.getMinutes()).slice(-2)+' 更新');
+    if(dirty)later();
+  });
+}
+function enter(id){S.room=id;save();dirty=true;hold=0;status('連線中…');sync();}
+function askJoin(id){
+  if(S.room===id){shut();toast('已經在這份共用清單裡了');return;}
+  sheet('<h2>加入家人的共用清單？</h2><p>加入後，大家看到的是同一份。'+(S.items.length?'您手機裡現有的 '+S.items.length+' 樣也會放進去給大家看。':'')+(S.room?'原本共用的那份會停止更新。':'')+'</p><div class="row">'+NO+'<button class="go" id="okJ">加入</button></div>');
+  $('okJ').addEventListener('click',function(){shut();enter(id);if(!S.cur)askName();});
+}
+function invite(){return'一起用「大家的購物清單」，要買什麼直接加進來：\n'+location.href.split('#')[0]+'#r='+S.room;}
+function family(){
+  if(!S.room){
+    sheet('<h2>全家共用一份</h2><p>家人加入後，誰加了東西、誰買好了，大家的手機都會更新。</p><p>清單會存在雲端，拿到邀請連結的人都能看和修改。</p><p id="err" role="alert"></p><div class="row">'+NO+'<button class="go" id="okF">開始共用</button></div>');
+    $('okF').addEventListener('click',function(){var b=this;b.disabled=true;b.textContent='建立中…';
+      call('POST','/new',{},function(e,r){if(e||!r.id){if($('err'))$('err').textContent='連不上雲端，請稍後再試';b.disabled=false;b.textContent='開始共用';return;}enter(r.id);family();});});
+    return;
+  }
+  sheet('<h2>邀請家人</h2><p>把邀請傳給家人，對方點開就能加入。</p><div class="row"><button class="line" id="iL">用 LINE 傳邀請</button><button id="iC">複製邀請</button></div><div class="row"><button id="iX">停止共用</button><button data-x="1">關閉</button></div>');
+  $('iL').addEventListener('click',function(){location.href='https://line.me/R/share?text='+encodeURIComponent(invite());});
+  $('iC').addEventListener('click',function(){shut();copy(invite());});
+  $('iX').addEventListener('click',function(){S.room='';save();shut();status();toast('已停止共用，清單還在這支手機裡');});
+}
+
 /* ---- 事件 ---- */
+$('fam').addEventListener('click',family);
+document.addEventListener('visibilitychange',function(){if(!document.hidden)sync();});
+window.addEventListener('online',sync);
+setInterval(function(){if(!document.hidden)sync();},15000);
 $('who').addEventListener('click',function(e){var b=e.target.closest('button');if(!b)return;
   if(b.dataset.new)askName();else if(b.dataset.ren)askName(true);else{S.cur=S.people[+b.dataset.p];commit();}});
 $('addBtn').addEventListener('click',addNow);
@@ -244,21 +319,21 @@ $('tAll').addEventListener('click',function(){S.view='all';commit();});
 $('tWho').addEventListener('click',function(){S.view='who';commit();});
 $('list').addEventListener('click',function(e){
   var b=e.target.closest('button');if(!b)return;
-  if(b.id==='clr'){snap();S.items=S.items.filter(function(x){if(x.d){S.gone.push(x.id);return false;}return true;});commit();toast('清掉了',1);}
+  if(b.id==='clr'){snap();S.items=S.items.filter(function(x){if(x.d){drop(x);return false;}return true;});commit();toast('清掉了',1);}
   else if(b.dataset.ck){snap();var a=b.dataset.ck.split(',').map(find),d=a[0].d?0:1;a.forEach(function(x){x.d=d;x.u=Date.now();});commit();toast(d?'「'+a[0].n+'」買好了':'「'+a[0].n+'」放回清單',1);}
   else if(b.dataset.ed)edit(find(b.dataset.ed));
 });
 $('line').addEventListener('click',function(){if(hasTodo())location.href='https://line.me/R/share?text='+encodeURIComponent(message());});
 $('copy').addEventListener('click',function(){if(hasTodo())copy(message());});
 $('paste').addEventListener('click',function(){
-  sheet('<h2>貼上別人的清單</h2><label>把 LINE 收到的整段文字貼在這裡<textarea id="pt" rows="6"></textarea></label><div class="row">'+NO+'<button class="go" id="okP">讀取</button></div>','pt');
-  $('okP').addEventListener('click',function(){offer(read($('pt').value));});
+  sheet('<h2>貼上別人的清單</h2><label>把 LINE 收到的清單或邀請，整段貼在這裡<textarea id="pt" rows="6"></textarea></label><div class="row">'+NO+'<button class="go" id="okP">讀取</button></div>','pt');
+  $('okP').addEventListener('click',function(){var v=$('pt').value,rm=roomOf(v);if(rm)askJoin(rm);else offer(read(v));});
 });
 $('ov').addEventListener('click',function(e){if(e.target===this||e.target.closest('[data-x]'))shut();});
 document.addEventListener('keydown',function(e){if(e.key==='Escape')shut();});
-$('toast').lastChild.addEventListener('click',function(){if(undo){S=JSON.parse(undo);undo=null;commit();}$('toast').hidden=true;});
+$('toast').lastChild.addEventListener('click',function(){if(undo){goBack(undo);undo=null;commit();}$('toast').hidden=true;});
 window.addEventListener('hashchange',fromHash);
-draw();fromHash();
+draw();status(S.room?'連線中…':'');fromHash();sync();
 
 if(/^http/.test(location.protocol)){
   if(navigator.serviceWorker)navigator.serviceWorker.register('sw.js').catch(function(){});
